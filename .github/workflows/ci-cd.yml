@@ -1,0 +1,82 @@
+
+name: Python Employee Service CI CD
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+
+  ci:
+    name: Build, Test and Publish
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements-dev.txt
+
+      - name: Prepare shell scripts
+        run: |
+          chmod +x scripts/*.sh
+
+      - name: Build application
+        run: ./scripts/build.sh
+
+      - name: Run unit tests
+        run: ./scripts/test.sh
+
+      - name: Configure Docker image name
+        if: github.event_name == 'push'
+        run: |
+          echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/python-employee-service" >> "$GITHUB_ENV"
+
+      - name: Login to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish Docker image
+        if: github.event_name == 'push'
+        run: ./scripts/docker-push.sh
+
+  cd:
+    name: Deploy to Render
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Prepare deployment
+        run: chmod +x scripts/deploy.sh
+
+      - name: Deploy Docker image
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          IMAGE_URL: ghcr.io/${{ github.repository_owner }}/python-employee-service:${{ github.sha }}
+        run: ./scripts/deploy.sh
